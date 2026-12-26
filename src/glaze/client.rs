@@ -24,8 +24,9 @@ use super::{
     restore::{self, Restore, Restorer},
 };
 use crate::{
-    platform::{cloak::Managed, process},
+    platform::{cloak::Managed, monitors, process, window::Layout},
     state::{self, Snapshot, Update},
+    zoom::{self, Enlarged},
 };
 
 const ADDRESS: ([u8; 4], u16) = ([127, 0, 0, 1], 6123);
@@ -56,7 +57,7 @@ pub struct Client {
 }
 
 /// 啟動兩條執行緒。
-pub fn start(updates: UpdateSender<Update>, restore_workspaces: bool) -> Client {
+pub fn start(updates: UpdateSender<Update>, layout: Layout, restore_workspaces: bool) -> Client {
     let (requests, receiver) = mpsc::channel();
     let (exit, exiting) = mpsc::channel();
     let managed = Arc::new(Mutex::new(Vec::new()));
@@ -65,7 +66,7 @@ pub fn start(updates: UpdateSender<Update>, restore_workspaces: bool) -> Client 
     thread::spawn(move || event_loop(events.0, events.1, events.2));
     let windows = managed.clone();
     let restorer = restore_workspaces.then(Restorer::default);
-    thread::spawn(move || query_loop(receiver, updates, exit, windows, restorer));
+    thread::spawn(move || query_loop(receiver, updates, exit, windows, layout, restorer));
     Client {
         requests,
         exiting,
@@ -103,21 +104,7 @@ impl Session {
     }
 
     pub fn focused(&mut self) -> anyhow::Result<Option<Focused>> {
-        let data: Value = query(&mut self.0, "query focused")?;
-        let geometry = model::parse::<model::Geometry>(data["focused"].clone()).ok();
-        let focused = model::parse::<model::Focused>(data)
-            .map_err(|error| anyhow!("無法解析聚焦項目：{:?}", error.classify()))?
-            .focused;
-        let Some(model::Container::Window(window)) = focused else {
-            return Ok(None);
-        };
-        let rect = geometry.map(|g| RECT {
-            left: g.x,
-            top: g.y,
-            right: g.x + g.width,
-            bottom: g.y + g.height,
-        });
-        Ok(Some(Focused { window, rect }))
+        focused_with_rect(&mut self.0)
     }
 
     pub fn command(&mut self, command: &str) -> anyhow::Result<()> {
@@ -199,6 +186,7 @@ fn query_loop(
     updates: UpdateSender<Update>,
     exit: Sender<()>,
     managed: Arc<Mutex<Vec<Managed>>>,
+    layout: Layout,
     // 在連線之外保存，重新連線後仍記得。
     mut restorer: Option<Restorer>,
 ) {
@@ -209,7 +197,7 @@ fn query_loop(
             Ok(mut socket) => {
                 tracing::info!("已連線到 GlazeWM");
                 let mut connected = false;
-                let result = serve(&mut socket, &requests, &mut restorer, |snapshot| {
+                let result = serve(&mut socket, &requests, layout, &mut restorer, |snapshot| {
                     connected = true;
                     if let Ok(mut managed) = managed.lock() {
                         *managed = managed_windows(&snapshot.monitors);
@@ -250,10 +238,11 @@ fn publish(updates: &UpdateSender<Update>, last: &mut Option<Snapshot>, snapshot
 fn serve(
     socket: &mut Socket,
     requests: &Receiver<Request>,
+    layout: Layout,
     restorer: &mut Option<Restorer>,
     mut publish: impl FnMut(Snapshot),
 ) -> anyhow::Result<()> {
-    let mut snapshot = query_all(socket)?;
+    let mut snapshot = query_all(socket, layout)?;
     publish(snapshot.clone());
     restore_due(socket, restorer, &snapshot)?;
     let mut next_full = Instant::now() + FULL_INTERVAL;
@@ -279,12 +268,12 @@ fn serve(
             Err(RecvTimeoutError::Timeout) => {
                 next_focused = Instant::now() + FOCUSED_INTERVAL;
                 // 視窗狀態改變不一定有事件；有變化時重查完整狀態。
-                query_focused(socket)? != snapshot.focused
+                query_status(socket, layout)? != snapshot.focused
             }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
         if full {
-            snapshot = query_all(socket)?;
+            snapshot = query_all(socket, layout)?;
             publish(snapshot.clone());
             restore_due(socket, restorer, &snapshot)?;
             next_full = Instant::now() + FULL_INTERVAL;
@@ -443,17 +432,51 @@ fn restore(socket: &mut Socket, item: &Restore) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn query_focused(socket: &mut Socket) -> anyhow::Result<Option<model::Window>> {
-    let focused = query::<model::Focused>(socket, "query focused")?.focused;
-    Ok(match focused {
-        Some(model::Container::Window(window)) => Some(window),
-        _ => None,
-    })
+fn focused_with_rect(socket: &mut Socket) -> anyhow::Result<Option<Focused>> {
+    let data: Value = query(socket, "query focused")?;
+    let geometry = model::parse::<model::Geometry>(data["focused"].clone()).ok();
+    let focused = model::parse::<model::Focused>(data)
+        .map_err(|error| anyhow!("無法解析聚焦項目：{:?}", error.classify()))?
+        .focused;
+    let Some(model::Container::Window(window)) = focused else {
+        return Ok(None);
+    };
+    let rect = geometry.map(|g| RECT {
+        left: g.x,
+        top: g.y,
+        right: g.x + g.width,
+        bottom: g.y + g.height,
+    });
+    Ok(Some(Focused { window, rect }))
 }
 
-fn query_all(socket: &mut Socket) -> anyhow::Result<Snapshot> {
+fn query_focused(socket: &mut Socket) -> anyhow::Result<Option<model::Window>> {
+    Ok(focused_with_rect(socket)?.map(|focused| focused.window))
+}
+
+/// 聚焦視窗，並標記放大種類。只有種類改變才需要重繪，移動一般浮動視窗不會。
+fn query_status(socket: &mut Socket, layout: Layout) -> anyhow::Result<Option<model::Window>> {
+    Ok(
+        focused_with_rect(socket)?.map(|Focused { mut window, rect }| {
+            window.enlarged = enlarged(&window, rect, layout);
+            window
+        }),
+    )
+}
+
+fn enlarged(window: &model::Window, rect: Option<RECT>, layout: Layout) -> Option<Enlarged> {
+    let (state, rect, handle) = (window.state.as_ref()?, rect?, window.handle?);
+    // 其他狀態不必查詢螢幕。
+    if state.kind != "floating" {
+        return None;
+    }
+    let monitor = monitors::of_window(handle).ok()?;
+    zoom::classify(&state.kind, rect, &monitor, layout, handle)
+}
+
+fn query_all(socket: &mut Socket, layout: Layout) -> anyhow::Result<Snapshot> {
     let monitors = query::<model::Monitors>(socket, "query monitors")?.monitors;
-    let focused = query_focused(socket)?;
+    let focused = query_status(socket, layout)?;
     let paused = query::<model::Paused>(socket, "query paused")?.get();
     let binding_modes = query::<model::BindingModes>(socket, "query binding-modes")?.binding_modes;
     let tiling_direction =

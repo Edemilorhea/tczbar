@@ -14,6 +14,7 @@ use crate::{
         audio::{Audio, Volume},
         icons::Icons,
     },
+    zoom::Enlarged,
 };
 
 pub enum Update {
@@ -130,12 +131,14 @@ pub struct DockItem {
     pub minimized: bool,
 }
 
-fn state_label(state: &model::WindowState) -> String {
-    if state.kind == "fullscreen" && state.maximized {
-        "MAXIMIZED".to_owned()
-    } else {
-        state.kind.to_uppercase()
-    }
+fn state_label(window: &model::Window) -> Option<String> {
+    let state = window.state.as_ref()?;
+    Some(match window.enlarged {
+        Some(Enlarged::Fullscreen) => "FULLSCREEN".to_owned(),
+        Some(Enlarged::Zoomed) => "MAXIMIZED".to_owned(),
+        None if state.kind == "fullscreen" && state.maximized => "MAXIMIZED".to_owned(),
+        None => state.kind.to_uppercase(),
+    })
 }
 
 pub struct AppState {
@@ -261,9 +264,7 @@ impl AppState {
                 .tiling_direction
                 .as_deref()
                 .map(|direction| direction == "vertical"),
-            window_state: focused
-                .and_then(|window| window.state.as_ref())
-                .map(state_label),
+            window_state: focused.and_then(state_label),
             workspaces: workspaces
                 .iter()
                 .map(|workspace| WorkspaceButton {

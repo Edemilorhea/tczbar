@@ -4,6 +4,8 @@
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use crate::zoom::Enlarged;
+
 /// 命令回應與事件共用的外層。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +101,9 @@ pub struct Window {
     pub state: Option<WindowState>,
     #[serde(default)]
     pub prev_state: Option<WindowState>,
+    /// 由 tczbar 推導，只有聚焦視窗會設定。
+    #[serde(skip)]
+    pub enlarged: Option<Enlarged>,
 }
 
 /// 視窗的可見範圍（實體像素，虛擬螢幕座標）。

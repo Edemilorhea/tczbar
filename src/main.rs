@@ -8,6 +8,7 @@ mod log;
 mod platform;
 mod state;
 mod ui;
+mod zoom;
 
 use std::{process::ExitCode, rc::Rc, sync::mpsc::Sender, thread, time::Duration};
 
@@ -21,8 +22,7 @@ use platform::{
     audio, cloak, icons,
     instance::{self, Lock, QuitEvent},
     maximized::Watcher,
-    stats,
-    window::{self, Layout},
+    stats, window,
 };
 use state::{AppState, Update};
 fn main() -> ExitCode {
@@ -40,7 +40,7 @@ fn run_bar() -> anyhow::Result<()> {
     let config = config::load();
 
     let (updates, received) = async_channel::unbounded();
-    let client = glaze::client::start(updates.clone(), config.restore_workspaces);
+    let client = glaze::client::start(updates.clone(), config.layout(), config.restore_workspaces);
     let sender = updates.clone();
     thread::spawn(move || {
         quit.wait();
@@ -73,10 +73,7 @@ fn start(
     cx: &mut App,
 ) {
     ui::theme::load_fonts(cx);
-    let layout = Layout {
-        margin_top: config.margin_top,
-        height: config.height,
-    };
+    let layout = config.layout();
 
     let sender = updates.clone();
     let icon_requests = icons::start(move |icons| sender.try_send(Update::Icons(icons)).is_ok());

@@ -325,6 +325,7 @@ unsafe fn place_bar(hwnd: HWND, monitor: HMONITOR) -> windows::core::Result<()> 
 | `tczbar quit` | 結束執行中的 tczbar |
 | `tczbar toggle` | 切換開發模式與原生模式 |
 | `tczbar zoom` | 放大聚焦視窗，再執行一次就回到平鋪 |
+| `tczbar fullscreen` | 讓聚焦視窗蓋住整個螢幕與狀態列，再執行一次就回到平鋪 |
 | `tczbar --version` | 顯示版本 |
 
 - 用具名 mutex `Local\tczbar` 確保只有一個執行個體，用具名事件傳送結束要求。
@@ -339,6 +340,14 @@ unsafe fn place_bar(hwnd: HWND, monitor: HMONITOR) -> windows::core::Result<()> 
 - 不要強制終止 GlazeWM，否則其他工作區的視窗可能維持隱藏。
 
 **`zoom`：** 把聚焦視窗設為浮動，並填滿狀態列下方的空間。使用 `set-floating` 的 `--x-pos`、`--y-pos`、`--width`、`--height`。如果視窗已由 `zoom` 放大，執行 `set-tiling`。
+
+放大後的視窗在 GlazeWM 中仍是浮動，但狀態列顯示 `MAXIMIZED`。
+
+**`fullscreen`：** 把聚焦視窗設為浮動，並蓋住整個螢幕，包括狀態列。狀態列的狀態顯示為 `FULLSCREEN`。
+
+- 不使用 GlazeWM 的 `toggle-fullscreen`。WinRust 0.8.9 會把長寬都比螢幕大 8 到 32 像素的有框視窗縮回去，GlazeWM 隨即離開全螢幕。WinRust 沒有關閉這項行為的設定。
+- 視窗含隱形邊框的高度，最多只能比螢幕多 7 像素，所以底部會留下約 1 到 2 像素的縫。
+- WinRust 修正後，可以改回 `toggle-fullscreen`。
 
 **快速鍵：** `Ctrl+Alt+G` 由 PowerToys 鍵盤管理員設定，執行 `tczbar toggle`。GlazeWM 關閉後收不到自己的快速鍵，所以不能由 GlazeWM 設定。
 
@@ -601,6 +610,7 @@ GlazeWM 設定由 chezmoi 管理，兩台電腦共用。**兩台都裝好 tczbar
 | `gaps.outer_gap.top` | `0px` 改為 `40px` |
 | `window_rules` | 新增規則，忽略 `window_process: { equals: 'tczbar' }` |
 | `alt+z` | 改為執行 `tczbar zoom` |
+| `alt+f` | 改為執行 `tczbar fullscreen` |
 | `alt+shift+w` | 移除，或改為重新啟動 tczbar |
 | `alt+shift+g` | 第二版完成前先移除 |
 

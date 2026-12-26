@@ -37,6 +37,7 @@ scoop update tczbar
 | `tczbar quit` | 結束執行中的 tczbar |
 | `tczbar toggle` | GlazeWM 執行中就結束它，否則啟動它 |
 | `tczbar zoom` | 讓聚焦視窗填滿狀態列下方，再執行一次回到平鋪 |
+| `tczbar fullscreen` | 讓聚焦視窗覆蓋整個螢幕（包含狀態列），再執行一次回到平鋪 |
 | `tczbar --version` | 顯示版本 |
 
 `toggle` 不會強制終止 GlazeWM。GlazeWM 結束後，仍被隱藏的視窗會由 tczbar 顯示出來。
@@ -70,6 +71,7 @@ GlazeWM 的 `gaps.outer_gap.top` 要等於 `margin_top + height + 2`（預設 `4
 | `gaps.outer_gap.top` | `40px` |
 | `window_rules` | 忽略 `window_process: { equals: 'tczbar' }` |
 | 按鍵綁定（例如 `alt+z`） | `shell-exec --hide-window tczbar zoom` |
+| 按鍵綁定（例如 `alt+f`） | `shell-exec --hide-window tczbar fullscreen` |
 
 GlazeWM 結束後收不到自己的快速鍵。要用快速鍵執行 `tczbar toggle`，請用其他工具設定，例如 PowerToys 鍵盤管理員。
 
@@ -81,6 +83,7 @@ GlazeWM 結束後收不到自己的快速鍵。要用快速鍵執行 `tczbar tog
 - `restore_workspaces` 只通過單元測試，尚未實際拔插螢幕驗證。
 - 電源選單的關機、睡眠與休眠尚未實測。
 - 不支援高 DPI 的舊程式，平鋪時可能會蓋住狀態列。這是 GlazeWM 的定位問題。
+- `tczbar fullscreen` 的視窗下緣可能留 1 到 2 px 空隙：WinRust 會縮小比螢幕大太多的視窗，因此高度要扣掉看不見的邊框。
 - 沒有系統匣、天氣、媒體播放與電池資訊。
 
 ## 從原始碼建置

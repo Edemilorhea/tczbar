@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use windows::Win32::{Foundation::RECT, System::Threading::CREATE_NO_WINDOW};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::{
     config,
@@ -17,16 +17,13 @@ use crate::{
     platform::{
         cloak, console,
         instance::{self, Lock},
-        monitors::{self, scale},
-        process,
-        window::Layout,
+        monitors, process,
     },
+    zoom::{self, Enlarged},
 };
 
-const USAGE: &str = "用法：tczbar [start | quit | toggle | zoom | --version]";
+const USAGE: &str = "用法：tczbar [start | quit | toggle | zoom | fullscreen | --version]";
 const GLAZEWM: &str = "glazewm.exe";
-/// `zoom` 判斷「已放大」的容許誤差（實體像素）。
-const TOLERANCE: i32 = 4;
 
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -34,6 +31,7 @@ enum Action {
     Quit,
     Toggle,
     Zoom,
+    Fullscreen,
     Version,
 }
 
@@ -45,6 +43,7 @@ fn parse(arguments: &[String]) -> Option<Action> {
             "quit" => Some(Action::Quit),
             "toggle" => Some(Action::Toggle),
             "zoom" => Some(Action::Zoom),
+            "fullscreen" => Some(Action::Fullscreen),
             "--version" => Some(Action::Version),
             _ => None,
         },
@@ -71,7 +70,8 @@ pub fn run() -> ExitCode {
         Action::Start => crate::run_bar(),
         Action::Quit => instance::signal_quit().context("無法傳送結束要求"),
         Action::Toggle => toggle(),
-        Action::Zoom => zoom(),
+        Action::Zoom => enlarge(Enlarged::Zoomed),
+        Action::Fullscreen => enlarge(Enlarged::Fullscreen),
         Action::Version => Ok(()),
     };
     match result {
@@ -155,76 +155,54 @@ fn exit_glazewm() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 狀態列保留區以下、到工作區下緣的範圍。
-fn zoom_target(monitor: RECT, work: RECT, reserved: i32) -> RECT {
-    RECT {
-        left: work.left,
-        top: work.top.max(monitor.top + reserved),
-        right: work.right,
-        bottom: work.bottom,
-    }
-}
-
-fn is_close(a: RECT, b: RECT) -> bool {
-    [
-        a.left - b.left,
-        a.top - b.top,
-        a.right - b.right,
-        a.bottom - b.bottom,
-    ]
-    .iter()
-    .all(|difference| difference.abs() <= TOLERANCE)
-}
-
-fn zoom() -> anyhow::Result<()> {
-    let config = config::load();
-    let layout = Layout {
-        margin_top: config.margin_top,
-        height: config.height,
-    };
+/// `zoom` 與 `fullscreen`：放大聚焦視窗，已是該種類時回到平鋪。
+fn enlarge(kind: Enlarged) -> anyhow::Result<()> {
+    let layout = config::load().layout();
     let mut session = Session::connect().context("無法連線到 GlazeWM")?;
     let Some(focused) = session.focused()? else {
         return Ok(());
     };
     let handle = focused.window.handle.context("聚焦視窗沒有 handle")?;
     let monitor = monitors::of_window(handle)?;
-    let reserved = scale(layout.reserved(), monitor.dpi);
-    let target = zoom_target(monitor.rect, monitor.work, reserved);
     let id = focused.window.id;
-    let floating = focused
+    let current = focused
         .window
         .state
-        .is_some_and(|state| state.kind == "floating");
-    if floating && focused.rect.is_some_and(|rect| is_close(rect, target)) {
+        .zip(focused.rect)
+        .and_then(|(state, rect)| zoom::classify(&state.kind, rect, &monitor, layout, handle));
+    if current == Some(kind) {
         return session.command(&format!("command --id {id} set-tiling"));
     }
 
-    // 分三步：視窗已有自訂浮動位置時，GlazeWM 會忽略 `set-floating` 的位置與大小。
-    // 座標只接受整數；負座標必須用 `=`，否則會被當成旗標。
-    let commands = [
-        format!("command --id {id} set-floating --centered=false"),
-        format!(
+    // GlazeWM 套用位置需要時間；範圍不符時整組再送，最多三次。
+    let settle = || thread::sleep(Duration::from_millis(200));
+    let mut last = None;
+    for _ in 0..3 {
+        // 分三步：視窗已有自訂浮動位置時，GlazeWM 會忽略 `set-floating` 的位置與大小。
+        session.command(&format!("command --id {id} set-floating --centered=false"))?;
+        // 全螢幕的高度取決於邊框，等視窗離開最大化等狀態後再量。
+        if kind == Enlarged::Fullscreen {
+            settle();
+        }
+        let target = zoom::target(kind, &monitor, layout, handle)?;
+        session.command(&format!(
             "command --id {id} size --width={}px --height={}px",
             target.right - target.left,
             target.bottom - target.top,
-        ),
-        format!(
+        ))?;
+        // 座標只接受整數；負座標必須用 `=`，否則會被當成旗標。
+        session.command(&format!(
             "command --id {id} position --x-pos={} --y-pos={}",
             target.left, target.top,
-        ),
-    ];
-    // GlazeWM 套用位置需要時間；範圍不符時整組再送，最多三次。
-    for _ in 0..3 {
-        for command in &commands {
-            session.command(command)?;
-        }
-        thread::sleep(Duration::from_millis(200));
+        ))?;
+        settle();
         let rect = session.focused()?.and_then(|focused| focused.rect);
-        if rect.is_some_and(|rect| is_close(rect, target)) {
+        if rect.is_some_and(|rect| zoom::is_close(rect, target)) {
             return Ok(());
         }
+        last = Some(target);
     }
-    tracing::warn!(?target, "放大後的範圍與預期不同");
+    tracing::warn!(target = ?last, "放大後的範圍與預期不同");
     Ok(())
 }
 
@@ -233,18 +211,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zooms_below_the_bar_on_a_monitor_with_negative_origin() {
-        let monitor = RECT {
-            left: -2560,
-            top: -731,
-            right: 0,
-            bottom: 2149,
-        };
-        let work = RECT {
-            bottom: 2077,
-            ..monitor
-        };
-        let target = zoom_target(monitor, work, 60);
-        assert_eq!(target, RECT { top: -671, ..work });
+    fn parses_arguments() {
+        let parse = |argument: &str| super::parse(&[argument.to_owned()]);
+        assert_eq!(super::parse(&[]), Some(Action::Start));
+        assert_eq!(parse("zoom"), Some(Action::Zoom));
+        assert_eq!(parse("fullscreen"), Some(Action::Fullscreen));
+        assert_eq!(parse("full"), None);
     }
 }

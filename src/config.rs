@@ -4,6 +4,8 @@ use std::{io::ErrorKind, ops::RangeInclusive, path::PathBuf};
 
 use serde::Deserialize;
 
+use crate::platform::window::Layout;
+
 const HEIGHT: RangeInclusive<i32> = 24..=200;
 const MARGIN_TOP: RangeInclusive<i32> = 0..=100;
 
@@ -29,6 +31,15 @@ impl Default for Config {
             show_memory: true,
             show_volume: true,
             restore_workspaces: false,
+        }
+    }
+}
+
+impl Config {
+    pub fn layout(&self) -> Layout {
+        Layout {
+            margin_top: self.margin_top,
+            height: self.height,
         }
     }
 }

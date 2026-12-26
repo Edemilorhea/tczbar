@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod cloak;
 pub mod console;
+pub mod frame;
 pub mod icons;
 pub mod instance;
 pub mod maximized;
