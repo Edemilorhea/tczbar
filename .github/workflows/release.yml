@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check version
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag does not match Cargo.toml: $version" }
+
+      - name: Test and build
+        shell: pwsh
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "tczbar-$($env:GITHUB_REF_NAME.Substring(1))-x64.zip"
+          Copy-Item assets/fonts/OFL.txt LICENSE-GeistMono.txt
+          Copy-Item assets/icons/LICENSE LICENSE-Lucide.txt
+          Compress-Archive -Path target/release/tczbar.exe, LICENSE, README.md, LICENSE-GeistMono.txt, LICENSE-Lucide.txt -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Set-Content "$zip.sha256"
+          gh release create $env:GITHUB_REF_NAME $zip "$zip.sha256" --generate-notes

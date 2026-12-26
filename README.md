@@ -1,0 +1,100 @@
+# tczbar
+
+GlazeWM 專用的頂端狀態列，用 Rust 和 GPUI 開發。它不使用 Windows 的停靠登記（AppBar），上方空間由 GlazeWM 保留。
+
+每個螢幕各有一條狀態列，內容包括：
+
+- 工作區、目前工作區的視窗圖示、聚焦視窗的標題與狀態
+- 暫停、按鍵模式、平鋪方向
+- CPU、記憶體、音量、日期與時間
+- 電源選單：1 分鐘後關機、取消關機、睡眠、休眠
+
+## 需求
+
+- 64 位元 Windows
+- [GlazeWM](https://github.com/glzr-io/glazewm) 3.10.1，`glazewm` 必須在 `PATH` 中
+
+## 安裝
+
+```powershell
+scoop bucket add edemilorhea https://github.com/Edemilorhea/scoop-bucket
+scoop install edemilorhea/tczbar
+```
+
+更新前先結束 tczbar，因為 Windows 不允許覆寫執行中的執行檔：
+
+```powershell
+tczbar quit
+scoop update
+scoop update tczbar
+```
+
+## 指令
+
+| 指令 | 行為 |
+|---|---|
+| `tczbar` 或 `tczbar start` | 啟動狀態列。已在執行時直接結束 |
+| `tczbar quit` | 結束執行中的 tczbar |
+| `tczbar toggle` | GlazeWM 執行中就結束它，否則啟動它 |
+| `tczbar zoom` | 讓聚焦視窗填滿狀態列下方，再執行一次回到平鋪 |
+| `tczbar --version` | 顯示版本 |
+
+`toggle` 不會強制終止 GlazeWM。GlazeWM 結束後，仍被隱藏的視窗會由 tczbar 顯示出來。
+
+## 設定
+
+設定檔是 `%USERPROFILE%/.config/tczbar/config.toml`。檔案不存在時使用預設值。修改後要重新啟動 tczbar。
+
+| 鍵 | 預設值 | 說明 |
+|---|---|---|
+| `height` | `36` | 狀態列高度，24 到 200 |
+| `margin_top` | `2` | 上邊距，0 到 100 |
+| `dock_expanded` | `false` | 啟動時展開視窗圖示區 |
+| `show_cpu` | `true` | 顯示 CPU |
+| `show_memory` | `true` | 顯示記憶體 |
+| `show_volume` | `true` | 顯示音量 |
+| `restore_workspaces` | `false` | 接回螢幕後，把工作區搬回原本的螢幕 |
+
+`restore_workspaces` 只搬回因拔掉螢幕而被 GlazeWM 移走、且仍有視窗的工作區；原本的螢幕沒有接回、但接上其他螢幕時，依左右順序搬到新螢幕。紀錄只存在記憶體中，tczbar 重新啟動後失效。
+
+GlazeWM 的 `gaps.outer_gap.top` 要等於 `margin_top + height + 2`（預設 `40px`）。改了 `height` 或 `margin_top`，也要一起修改它。
+
+設定檔有錯誤時，tczbar 使用預設值。記錄檔是 `%LOCALAPPDATA%/tczbar/tczbar.log`，不含視窗標題。
+
+## GlazeWM 設定範例
+
+| 設定 | 值 |
+|---|---|
+| `startup_commands` | `shell-exec --hide-window tczbar start` |
+| `shutdown_commands` | `shell-exec --hide-window tczbar quit` |
+| `gaps.outer_gap.top` | `40px` |
+| `window_rules` | 忽略 `window_process: { equals: 'tczbar' }` |
+| 按鍵綁定（例如 `alt+z`） | `shell-exec --hide-window tczbar zoom` |
+
+GlazeWM 結束後收不到自己的快速鍵。要用快速鍵執行 `tczbar toggle`，請用其他工具設定，例如 PowerToys 鍵盤管理員。
+
+## 已知限制
+
+- 原生最大化的視窗會自動移到狀態列下方。以系統管理員身分執行的視窗無法移動。
+- 強制終止 tczbar 時，被移動過的最大化視窗不會還原。
+- 解除視窗隱藏使用 Windows 沒有公開文件的介面，Windows 更新後可能失效。失敗時只寫入記錄檔。
+- `restore_workspaces` 只通過單元測試，尚未實際拔插螢幕驗證。
+- 電源選單的關機、睡眠與休眠尚未實測。
+- 不支援高 DPI 的舊程式，平鋪時可能會蓋住狀態列。這是 GlazeWM 的定位問題。
+- 沒有系統匣、天氣、媒體播放與電池資訊。
+
+## 從原始碼建置
+
+需要 `rustup`。版本由 `rust-toolchain.toml` 指定。
+
+```powershell
+cargo build --release
+```
+
+執行檔位於 `target/release/tczbar.exe`。
+
+## 授權
+
+- tczbar：MIT，見 `LICENSE`
+- Geist Mono 字型：SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`
+- Lucide 圖示：見 `assets/icons/LICENSE`
