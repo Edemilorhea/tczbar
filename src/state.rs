@@ -229,7 +229,7 @@ impl AppState {
                 .any(|window| window.id == focused.id)
         });
 
-        let dock = workspaces
+        let mut dock: Vec<DockItem> = workspaces
             .iter()
             .filter(|workspace| workspace.is_displayed)
             .flat_map(|workspace| &workspace.windows)
@@ -255,6 +255,8 @@ impl AppState {
                 minimized: window.is_minimized(),
             })
             .collect();
+        // 最小化的排在後面；穩定排序保留各組內 GlazeWM 的順序。
+        dock.sort_by_key(|item| item.minimized);
 
         View {
             connected: snapshot.connected,
@@ -293,5 +295,45 @@ impl AppState {
     pub fn command(&self, command: String) {
         // 只有在程式結束中，接收端才會關閉。
         let _ = self.requests.send(Request::Command(command));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn lists_minimized_windows_last_in_the_dock() {
+        let window = |id: &str, state: &str| {
+            let json = format!(r#"{{"id":"{id}","state":{{"type":"{state}"}}}}"#);
+            serde_json::from_str::<model::Window>(&json).unwrap()
+        };
+        let mut app = AppState::new(mpsc::channel().0, mpsc::channel().0, None);
+        app.apply(Update::Snapshot(Box::new(Snapshot {
+            connected: true,
+            monitors: vec![Monitor {
+                device_name: "D".to_owned(),
+                device_path: None,
+                hardware_id: None,
+                center: (0, 0),
+                workspaces: vec![Workspace {
+                    name: "1".to_owned(),
+                    display_name: None,
+                    has_focus: true,
+                    is_displayed: true,
+                    windows: vec![
+                        window("a", "minimized"),
+                        window("b", "tiling"),
+                        window("c", "minimized"),
+                        window("d", "floating"),
+                    ],
+                }],
+            }],
+            ..Snapshot::default()
+        })));
+        let order: Vec<String> = app.view("D").dock.into_iter().map(|item| item.id).collect();
+        assert_eq!(order, ["b", "d", "a", "c"]);
     }
 }

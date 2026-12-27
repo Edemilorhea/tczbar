@@ -69,7 +69,7 @@ impl Bar {
             )
     }
 
-    pub(super) fn left(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn left(&self, bar_width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = &self.view;
         let button = || theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER));
         let row = div().flex().items_center().gap_2();
@@ -113,6 +113,6 @@ impl Bar {
         .when(!view.workspaces.is_empty(), |row| {
             row.child(self.workspaces())
         })
-        .child(self.dock(cx))
+        .child(self.dock(bar_width, cx))
     }
 }

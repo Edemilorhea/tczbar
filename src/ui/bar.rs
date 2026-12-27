@@ -37,7 +37,9 @@ impl Bar {
 }
 
 impl Render for Bar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 邏輯像素；視窗大小或縮放改變時 GPUI 會重新 render。
+        let width = f32::from(window.viewport_size().width);
         div()
             .size_full()
             .flex()
@@ -51,7 +53,7 @@ impl Render for Bar {
             .text_size(px(12.))
             .text_color(rgb(theme::TEXT))
             // 左右兩側平分剩餘空間讓標題置中；標題可縮到 0，不會蓋住兩側。
-            .child(div().flex_1().flex().child(self.left(cx)))
+            .child(div().flex_1().flex().child(self.left(width, cx)))
             .child(div().min_w_0().truncate().children(self.view.title.clone()))
             .child(div().flex_1().flex().justify_end().child(self.right(cx)))
     }

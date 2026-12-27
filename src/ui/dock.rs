@@ -8,9 +8,19 @@ use crate::state::DockItem;
 const ITEM: f32 = 28.;
 const GAP: f32 = 4.;
 const MAX_WIDTH: f32 = 352.;
+const DIVIDER: f32 = 1.;
+/// 圖示區最多佔狀態列寬度的比例，小螢幕才留得下標題。
+const MAX_SHARE: f32 = 0.2;
+
+/// 圖示列的寬度；超出上限的圖示用滾輪捲動。
+fn rail_width(count: usize, divided: bool, bar_width: f32) -> f32 {
+    let divider = if divided { DIVIDER + GAP } else { 0. };
+    let content = count as f32 * (ITEM + GAP) - GAP + divider;
+    content.min(MAX_WIDTH).min(bar_width * MAX_SHARE).max(0.)
+}
 
 impl Bar {
-    pub(super) fn dock(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn dock(&self, bar_width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let count = self.view.dock.len();
         let chevron = if self.dock_expanded {
             "icons/chevron-left.svg"
@@ -26,8 +36,15 @@ impl Bar {
                 cx.notify();
             }));
 
+        // 兩組都有視窗時，在第一個最小化視窗前放分隔線。
+        let split = self
+            .view
+            .dock
+            .iter()
+            .position(|item| item.minimized)
+            .filter(|&index| index > 0);
         // 明確的寬度：捲動容器沒有最小寬度，否則長標題會把它壓扁。
-        let width = (count as f32 * (ITEM + GAP) - GAP).min(MAX_WIDTH);
+        let width = rail_width(count, split.is_some(), bar_width);
         let rail = (self.dock_expanded && count > 0).then(|| {
             div()
                 .id("dock")
@@ -38,13 +55,18 @@ impl Bar {
                 .gap(px(GAP))
                 // 只開水平捲動時，GPUI 會把垂直滾輪換成水平捲動。
                 .overflow_x_scroll()
-                .children(
-                    self.view
-                        .dock
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| self.dock_item(index, item)),
-                )
+                .children(self.view.dock.iter().enumerate().flat_map(|(index, item)| {
+                    let divider = (split == Some(index)).then(|| {
+                        div()
+                            .flex_none()
+                            .w(px(DIVIDER))
+                            .h(px(16.))
+                            .bg(rgb(theme::BUTTON_BORDER))
+                            .into_any_element()
+                    });
+                    let item = self.dock_item(index, item).into_any_element();
+                    divider.into_iter().chain([item])
+                }))
         });
 
         div()
@@ -90,5 +112,21 @@ impl Bar {
                 )
             })
             .on_click(move |_, _, cx| state.read(cx).activate(id.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // 不用 `super::*`：會帶入 gpui 的 `test` 巨集。
+    use super::rail_width;
+
+    #[test]
+    fn limits_the_rail_width_by_content_and_bar_width() {
+        assert_eq!(rail_width(3, false, 2752.), 92.);
+        assert_eq!(rail_width(3, true, 2752.), 97.);
+        assert_eq!(rail_width(20, false, 2752.), 352.);
+        assert_eq!(rail_width(20, true, 2752.), 352.);
+        assert_eq!(rail_width(20, false, 1280.), 256.);
+        assert_eq!(rail_width(20, true, 1280.), 256.);
     }
 }
