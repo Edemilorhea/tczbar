@@ -6,6 +6,7 @@ use std::{
     net::{SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -54,6 +55,14 @@ pub struct Client {
     pub exiting: Receiver<()>,
     /// 最後一次連線時 GlazeWM 管理的視窗；斷線後仍保留。
     pub managed: Arc<Mutex<Vec<Managed>>>,
+    /// `restore_workspaces`，可在執行中改變。
+    pub restore_workspaces: Arc<AtomicBool>,
+}
+
+/// 設定關閉時不保留任何紀錄。
+struct Restoring {
+    enabled: Arc<AtomicBool>,
+    restorer: Option<Restorer>,
 }
 
 /// 啟動兩條執行緒。
@@ -65,12 +74,17 @@ pub fn start(updates: UpdateSender<Update>, layout: Layout, restore_workspaces: 
     let events = (requests.clone(), updates.clone(), exit.clone());
     thread::spawn(move || event_loop(events.0, events.1, events.2));
     let windows = managed.clone();
-    let restorer = restore_workspaces.then(Restorer::default);
-    thread::spawn(move || query_loop(receiver, updates, exit, windows, layout, restorer));
+    let restore_workspaces = Arc::new(AtomicBool::new(restore_workspaces));
+    let restoring = Restoring {
+        enabled: restore_workspaces.clone(),
+        restorer: None,
+    };
+    thread::spawn(move || query_loop(receiver, updates, exit, windows, layout, restoring));
     Client {
         requests,
         exiting,
         managed,
+        restore_workspaces,
     }
 }
 
@@ -188,7 +202,7 @@ fn query_loop(
     managed: Arc<Mutex<Vec<Managed>>>,
     layout: Layout,
     // 在連線之外保存，重新連線後仍記得。
-    mut restorer: Option<Restorer>,
+    mut restoring: Restoring,
 ) {
     let mut published = None;
     let mut down_since = Instant::now();
@@ -197,7 +211,7 @@ fn query_loop(
             Ok(mut socket) => {
                 tracing::info!("已連線到 GlazeWM");
                 let mut connected = false;
-                let result = serve(&mut socket, &requests, layout, &mut restorer, |snapshot| {
+                let result = serve(&mut socket, &requests, layout, &mut restoring, |snapshot| {
                     connected = true;
                     if let Ok(mut managed) = managed.lock() {
                         *managed = managed_windows(&snapshot.monitors);
@@ -239,12 +253,12 @@ fn serve(
     socket: &mut Socket,
     requests: &Receiver<Request>,
     layout: Layout,
-    restorer: &mut Option<Restorer>,
+    restoring: &mut Restoring,
     mut publish: impl FnMut(Snapshot),
 ) -> anyhow::Result<()> {
     let mut snapshot = query_all(socket, layout)?;
     publish(snapshot.clone());
-    restore_due(socket, restorer, &snapshot)?;
+    restore_due(socket, restoring, &snapshot)?;
     let mut next_full = Instant::now() + FULL_INTERVAL;
     let mut next_focused = Instant::now() + FOCUSED_INTERVAL;
 
@@ -275,7 +289,7 @@ fn serve(
         if full {
             snapshot = query_all(socket, layout)?;
             publish(snapshot.clone());
-            restore_due(socket, restorer, &snapshot)?;
+            restore_due(socket, restoring, &snapshot)?;
             next_full = Instant::now() + FULL_INTERVAL;
             next_focused = Instant::now() + FOCUSED_INTERVAL;
         }
@@ -345,12 +359,14 @@ fn activate(socket: &mut Socket, id: &str) -> anyhow::Result<()> {
 
 fn restore_due(
     socket: &mut Socket,
-    restorer: &mut Option<Restorer>,
+    restoring: &mut Restoring,
     snapshot: &Snapshot,
 ) -> anyhow::Result<()> {
-    let Some(restorer) = restorer else {
+    if !restoring.enabled.load(Ordering::Relaxed) {
+        restoring.restorer = None;
         return Ok(());
-    };
+    }
+    let restorer = restoring.restorer.get_or_insert_with(Restorer::default);
     // 項目取出後就不再保留，失敗也不重試。
     for item in restorer.observe(snapshot, Instant::now()) {
         restore(socket, &item)?;

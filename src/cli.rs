@@ -11,7 +11,7 @@ use anyhow::{Context as _, bail};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::{
-    config,
+    config::{self, Mode},
     glaze::client::Session,
     log,
     platform::{
@@ -157,11 +157,19 @@ fn exit_glazewm() -> anyhow::Result<()> {
 
 /// `zoom` 與 `fullscreen`：放大聚焦視窗，已是該種類時回到平鋪。
 fn enlarge(kind: Enlarged) -> anyhow::Result<()> {
-    let layout = config::load().layout();
+    let config = config::load();
+    let layout = config.layout();
     let mut session = Session::connect().context("無法連線到 GlazeWM")?;
     let Some(focused) = session.focused()? else {
         return Ok(());
     };
+    let (mode, native) = match kind {
+        Enlarged::Zoomed => (config.zoom, "toggle-fullscreen --maximized"),
+        Enlarged::Fullscreen => (config.fullscreen, "toggle-fullscreen"),
+    };
+    if mode == Mode::Glazewm {
+        return session.command(&format!("command --id {} {native}", focused.window.id));
+    }
     let handle = focused.window.handle.context("聚焦視窗沒有 handle")?;
     let monitor = monitors::of_window(handle)?;
     let id = focused.window.id;

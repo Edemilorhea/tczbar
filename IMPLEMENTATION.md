@@ -44,7 +44,9 @@ tczbar 是 GlazeWM 專用的頂端狀態列，用 Rust 和 GPUI 開發，用來�
 
 **第二版：** 視窗選擇器、快速鍵說明。
 
-**不移植：** 天氣、媒體播放、系統匣、電池、腳本啟動器、設定畫面。這些是目前 Zebar 有、tczbar 不會有的功能。系統匣仍可在 WinRust 或 Windows 工作列使用。
+**0.1.3 加入：** tczbar 自己的系統匣圖示與設定視窗（見 8.1）。
+
+**不移植：** 天氣、媒體播放、其他程式的系統匣圖示、電池、腳本啟動器。這些是目前 Zebar 有、tczbar 不會有的功能。其他程式的系統匣圖示仍可在 WinRust 或 Windows 工作列使用。
 
 ## 2. 已知事實
 
@@ -339,6 +341,15 @@ unsafe fn place_bar(hwnd: HWND, monitor: HMONITOR) -> windows::core::Result<()> 
 - `glazewm.exe` 未執行：執行 `glazewm start`。GlazeWM 的 `startup_commands` 會啟動 tczbar。
 - 不要強制終止 GlazeWM，否則其他工作區的視窗可能維持隱藏。
 
+**`zoom` 與 `fullscreen` 的做法由設定決定，預設都是 `glazewm`：**
+
+| 設定 | `glazewm`（預設） | `tczbar` |
+|---|---|---|
+| `zoom` | `toggle-fullscreen --maximized` | 下述的 `zoom` |
+| `fullscreen` | `toggle-fullscreen` | 下述的 `fullscreen` |
+
+以下說明設為 `tczbar` 時的行為。
+
 **`zoom`：** 把聚焦視窗設為浮動，並填滿狀態列下方的空間。使用 `set-floating` 的 `--x-pos`、`--y-pos`、`--width`、`--height`。如果視窗已由 `zoom` 放大，執行 `set-tiling`。
 
 放大後的視窗在 GlazeWM 中仍是浮動，但狀態列顯示 `MAXIMIZED`。
@@ -417,16 +428,27 @@ height = 36
 margin_top = 2
 dock_expanded = false
 restore_workspaces = false
+zoom = "glazewm"
+fullscreen = "glazewm"
 show_cpu = true
 show_memory = true
 show_volume = true
 ```
 
 - 設定檔有錯誤時，使用預設值並寫入記錄檔，不可導致無法啟動。
-- 修改設定後，重新啟動 tczbar 才會生效。
+- 直接修改檔案後，重新啟動 tczbar 才會生效。`zoom` 與 `fullscreen` 例外，下次按鍵就生效。從設定視窗修改時，見 8.1。
 - 如果改變 `height` 或 `margin_top`，也要調整 GlazeWM 的 `outer_gap.top`。
 - 記錄檔為 `%LOCALAPPDATA%/tczbar/tczbar.log`。超過 1 MB 時，只保留前一份。
 - 記錄檔不可寫入視窗標題，因為標題可能含有私人內容。
+
+### 8.1 系統匣與設定視窗
+
+- 系統匣圖示的右鍵選單有「設定」「重新啟動 tczbar」「結束 tczbar」。工作列重新啟動後，要重新加入圖示。
+- 狀態列右側的齒輪按鈕開啟同一個設定視窗。同時只有一個設定視窗。
+- 可切換 `zoom`、`fullscreen`、`restore_workspaces`、`dock_expanded`、`show_cpu`、`show_memory`、`show_volume`。
+- 修改後立即存檔並生效。`dock_expanded` 只在下次啟動時生效。
+- 存檔時保留其他設定與註解。設定檔無法解析時不覆寫，並在視窗顯示錯誤。
+- 不提供按鍵組合與狀態列高度，因為兩者都要和 GlazeWM 設定一起修改。
 
 ## 9. 里程碑與驗收
 

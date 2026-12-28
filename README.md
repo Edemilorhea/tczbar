@@ -36,18 +36,35 @@ scoop update tczbar
 | `tczbar` 或 `tczbar start` | 啟動狀態列。已在執行時直接結束 |
 | `tczbar quit` | 結束執行中的 tczbar |
 | `tczbar toggle` | GlazeWM 執行中就結束它，否則啟動它 |
-| `tczbar zoom` | 讓聚焦視窗填滿狀態列下方，再執行一次回到平鋪 |
-| `tczbar fullscreen` | 讓聚焦視窗覆蓋整個螢幕（包含狀態列），再執行一次回到平鋪 |
+| `tczbar zoom` | 放大聚焦視窗，再執行一次回復。做法由設定 `zoom` 決定 |
+| `tczbar fullscreen` | 讓聚焦視窗全螢幕，再執行一次回復。做法由設定 `fullscreen` 決定 |
 | `tczbar --version` | 顯示版本 |
 
 `toggle` 不會強制終止 GlazeWM。GlazeWM 結束後，仍被隱藏的視窗會由 tczbar 顯示出來。
 
+`zoom` 與 `fullscreen` 有兩種做法：
+
+| 值 | `tczbar zoom` | `tczbar fullscreen` |
+|---|---|---|
+| `glazewm`（預設） | GlazeWM 的 `toggle-fullscreen --maximized` | GlazeWM 的 `toggle-fullscreen` |
+| `tczbar` | 浮動視窗填滿狀態列下方，再執行一次回到平鋪 | 浮動視窗覆蓋整個螢幕（包含狀態列），再執行一次回到平鋪 |
+
+WinRust 0.8.9 會把 GlazeWM 內建全螢幕的視窗縮小。遇到這個問題時，把 `fullscreen` 改為 `tczbar`。
+
+## 系統匣與設定視窗
+
+tczbar 在系統匣有自己的圖示。右鍵選單有「設定」、「重新啟動 tczbar」、「結束 tczbar」；按兩下開啟設定視窗。每條狀態列右端的齒輪按鈕開啟同一個設定視窗。
+
+設定視窗的修改會立即寫入設定檔並套用。`dock_expanded` 在下次啟動時生效。
+
 ## 設定
 
-設定檔是 `%USERPROFILE%/.config/tczbar/config.toml`。檔案不存在時使用預設值。修改後要重新啟動 tczbar。
+設定檔是 `%USERPROFILE%/.config/tczbar/config.toml`。檔案不存在時使用預設值。直接編輯檔案後要重新啟動 tczbar；`zoom` 與 `fullscreen` 在下次按鍵時生效。`height` 與 `margin_top` 只能編輯檔案修改。
 
 | 鍵 | 預設值 | 說明 |
 |---|---|---|
+| `zoom` | `"glazewm"` | `"glazewm"` 或 `"tczbar"` |
+| `fullscreen` | `"glazewm"` | `"glazewm"` 或 `"tczbar"` |
 | `height` | `36` | 狀態列高度，24 到 200 |
 | `margin_top` | `2` | 上邊距，0 到 100 |
 | `dock_expanded` | `false` | 啟動時展開視窗圖示區 |
@@ -83,8 +100,8 @@ GlazeWM 結束後收不到自己的快速鍵。要用快速鍵執行 `tczbar tog
 - `restore_workspaces` 只通過單元測試，尚未實際拔插螢幕驗證。
 - 電源選單的關機、睡眠與休眠尚未實測。
 - 不支援高 DPI 的舊程式，平鋪時可能會蓋住狀態列。這是 GlazeWM 的定位問題。
-- `tczbar fullscreen` 的視窗下緣可能留 1 到 2 px 空隙：WinRust 會縮小比螢幕大太多的視窗，因此高度要扣掉看不見的邊框。
-- 沒有系統匣、天氣、媒體播放與電池資訊。
+- `fullscreen = "tczbar"` 時，視窗下緣可能留 1 到 2 px 空隙：WinRust 會縮小比螢幕大太多的視窗，因此高度要扣掉看不見的邊框。
+- 不顯示其他程式的系統匣圖示，也沒有天氣、媒體播放與電池資訊。
 
 ## 從原始碼建置
 

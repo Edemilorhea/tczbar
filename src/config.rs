@@ -1,19 +1,36 @@
 //! `%USERPROFILE%/.config/tczbar/config.toml`（IMPLEMENTATION.md 第 8 節）。
 
-use std::{io::ErrorKind, ops::RangeInclusive, path::PathBuf};
+use std::{
+    io::ErrorKind,
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
+use toml_edit::{DocumentMut, Item, Value};
 
 use crate::platform::window::Layout;
 
 const HEIGHT: RangeInclusive<i32> = 24..=200;
 const MARGIN_TOP: RangeInclusive<i32> = 0..=100;
 
+/// `tczbar zoom` 與 `tczbar fullscreen` 由誰執行。
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// GlazeWM 的 `toggle-fullscreen`。
+    #[default]
+    Glazewm,
+    Tczbar,
+}
+
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config {
     pub height: i32,
     pub margin_top: i32,
+    pub zoom: Mode,
+    pub fullscreen: Mode,
     pub dock_expanded: bool,
     pub show_cpu: bool,
     pub show_memory: bool,
@@ -26,6 +43,8 @@ impl Default for Config {
         Self {
             height: 36,
             margin_top: 2,
+            zoom: Mode::default(),
+            fullscreen: Mode::default(),
             dock_expanded: false,
             show_cpu: true,
             show_memory: true,
@@ -44,6 +63,48 @@ impl Config {
     }
 }
 
+/// 設定視窗的一項修改。
+#[derive(Clone, Copy)]
+pub enum Change {
+    Zoom(Mode),
+    Fullscreen(Mode),
+    RestoreWorkspaces(bool),
+    DockExpanded(bool),
+    ShowCpu(bool),
+    ShowMemory(bool),
+    ShowVolume(bool),
+}
+
+impl Change {
+    pub fn apply(self, config: &mut Config) {
+        match self {
+            Change::Zoom(mode) => config.zoom = mode,
+            Change::Fullscreen(mode) => config.fullscreen = mode,
+            Change::RestoreWorkspaces(on) => config.restore_workspaces = on,
+            Change::DockExpanded(on) => config.dock_expanded = on,
+            Change::ShowCpu(on) => config.show_cpu = on,
+            Change::ShowMemory(on) => config.show_memory = on,
+            Change::ShowVolume(on) => config.show_volume = on,
+        }
+    }
+
+    fn entry(self) -> (&'static str, Value) {
+        let mode = |mode| match mode {
+            Mode::Glazewm => Value::from("glazewm"),
+            Mode::Tczbar => Value::from("tczbar"),
+        };
+        match self {
+            Change::Zoom(value) => ("zoom", mode(value)),
+            Change::Fullscreen(value) => ("fullscreen", mode(value)),
+            Change::RestoreWorkspaces(on) => ("restore_workspaces", on.into()),
+            Change::DockExpanded(on) => ("dock_expanded", on.into()),
+            Change::ShowCpu(on) => ("show_cpu", on.into()),
+            Change::ShowMemory(on) => ("show_memory", on.into()),
+            Change::ShowVolume(on) => ("show_volume", on.into()),
+        }
+    }
+}
+
 fn parse(text: &str) -> Result<Config, String> {
     let config: Config = toml::from_str(text).map_err(|error| error.to_string())?;
     if !HEIGHT.contains(&config.height) {
@@ -55,21 +116,68 @@ fn parse(text: &str) -> Result<Config, String> {
     Ok(config)
 }
 
+fn path() -> Option<PathBuf> {
+    let home = std::env::var_os("USERPROFILE")?;
+    Some(PathBuf::from(home).join(".config/tczbar/config.toml"))
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// 目前檔案的內容；檔案不存在時是預設值。
+pub fn read() -> Result<Config, String> {
+    match path() {
+        Some(path) => parse(&read_text(&path)?),
+        None => Ok(Config::default()),
+    }
+}
+
 /// 檔案不存在時使用預設值，不建立檔案；內容有錯時使用預設值並記錄。
 pub fn load() -> Config {
-    let Some(home) = std::env::var_os("USERPROFILE") else {
-        return Config::default();
-    };
-    let path = PathBuf::from(home).join(".config/tczbar/config.toml");
-    let result = match std::fs::read_to_string(&path) {
-        Ok(text) => parse(&text),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Config::default(),
-        Err(error) => Err(error.to_string()),
-    };
-    result.unwrap_or_else(|error| {
+    read().unwrap_or_else(|error| {
         tracing::error!("設定檔無法使用，改用預設值：{error}");
         Config::default()
     })
+}
+
+/// 只改一個鍵，保留其他鍵與註解。現有檔案無法解析時不覆寫。
+pub fn save(change: Change) -> Result<(), String> {
+    let path = path().ok_or("找不到 USERPROFILE")?;
+    save_to(&path, change)
+}
+
+fn save_to(path: &Path, change: Change) -> Result<(), String> {
+    let text = read_text(path)?;
+    parse(&text)?;
+    let mut document: DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| error.to_string())?;
+    let (key, mut value) = change.entry();
+    match document.get_mut(key).and_then(Item::as_value_mut) {
+        Some(old) => {
+            // 保留同一行的註解。
+            *value.decor_mut() = old.decor().clone();
+            *old = value;
+        }
+        None => {
+            document.insert(key, Item::Value(value));
+        }
+    }
+
+    let write = || -> std::io::Result<()> {
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
+        let temporary = path.with_extension("toml.tmp");
+        std::fs::write(&temporary, document.to_string())?;
+        std::fs::rename(&temporary, path)
+    };
+    write().map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -86,5 +194,47 @@ mod tests {
         assert!(parse("height = ").is_err());
         assert!(parse("height = 100000").is_err());
         assert!(parse("margin_top = -1").is_err());
+    }
+
+    #[test]
+    fn parses_enlarge_modes() {
+        let config = parse("").unwrap();
+        assert_eq!(
+            (config.zoom, config.fullscreen),
+            (Mode::Glazewm, Mode::Glazewm)
+        );
+        let config = parse("zoom = \"tczbar\"\nfullscreen = \"glazewm\"").unwrap();
+        assert_eq!(
+            (config.zoom, config.fullscreen),
+            (Mode::Tczbar, Mode::Glazewm)
+        );
+        assert!(parse("zoom = \"other\"").is_err());
+    }
+
+    #[test]
+    fn saves_one_key_and_keeps_the_rest() {
+        let directory = std::env::temp_dir().join(format!("tczbar-test-{}", std::process::id()));
+        let path = directory.join("config.toml");
+        let _ = std::fs::remove_dir_all(&directory);
+
+        save_to(&path, Change::ShowCpu(false)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "show_cpu = false\n"
+        );
+
+        let original = "# 說明\nshow_cpu = false # 行尾\nunknown = 1\n\n[extra]\nkey = \"a\"\n";
+        std::fs::write(&path, original).unwrap();
+        save_to(&path, Change::ShowCpu(true)).unwrap();
+        save_to(&path, Change::Zoom(Mode::Tczbar)).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.starts_with("# 說明\nshow_cpu = true # 行尾\nunknown = 1\n"));
+        assert!(saved.contains("[extra]\nkey = \"a\""));
+        assert_eq!(parse(&saved).unwrap().zoom, Mode::Tczbar);
+
+        std::fs::write(&path, "height = ").unwrap();
+        assert!(save_to(&path, Change::ShowCpu(true)).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "height = ");
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 }

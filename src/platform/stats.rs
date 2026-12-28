@@ -68,11 +68,8 @@ fn local_time() -> SYSTEMTIME {
 }
 
 /// `send` 回傳 `false` 時結束執行緒。只在數值改變時傳送。
-pub fn start(
-    show_cpu: bool,
-    show_memory: bool,
-    mut send: impl FnMut(Sample) -> bool + Send + 'static,
-) {
+/// 是否顯示由畫面決定，設定可以在執行中改變。
+pub fn start(mut send: impl FnMut(Sample) -> bool + Send + 'static) {
     thread::spawn(move || {
         let mut previous = cpu_times();
         let mut last_usage = None;
@@ -94,12 +91,12 @@ pub fn start(
                 }
             }
 
-            if (show_cpu || show_memory) && Instant::now() >= next_usage {
+            if Instant::now() >= next_usage {
                 next_usage = Instant::now() + INTERVAL;
-                let now = show_cpu.then(cpu_times).flatten();
+                let now = cpu_times();
                 let cpu = previous.zip(now).and_then(|(a, b)| cpu_percent(a, b));
                 previous = now.or(previous);
-                let usage = (cpu, show_memory.then(memory_percent).flatten());
+                let usage = (cpu, memory_percent());
                 if last_usage != Some(usage) {
                     last_usage = Some(usage);
                     let (cpu, memory) = usage;

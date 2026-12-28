@@ -2,7 +2,7 @@
 
 use gpui::{Context, ScrollEvent, div, prelude::*, px, rgb, rgba};
 
-use super::{bar::Bar, theme};
+use super::{bar::Bar, settings, theme};
 use crate::platform::power::{self, Action};
 
 /// 百分比文字。
@@ -54,6 +54,15 @@ impl Bar {
             .children(volume)
             .child(div().child(view.clock.clone()))
             .when(self.menu_open, |row| row.child(self.power_menu(cx)))
+            .child(
+                theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER))
+                    .id("settings")
+                    .child(theme::icon("icons/settings.svg", theme::ICON))
+                    .on_click(cx.listener(|bar, _, window, cx| {
+                        let display = window.display(cx).map(|display| display.id());
+                        settings::open(display, bar.state.clone(), cx);
+                    })),
+            )
             .child(
                 theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER))
                     .id("power")

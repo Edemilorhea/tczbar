@@ -9,4 +9,5 @@ pub mod monitors;
 pub mod power;
 pub mod process;
 pub mod stats;
+pub mod tray;
 pub mod window;

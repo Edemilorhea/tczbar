@@ -34,6 +34,7 @@ const ICONS: &[(&str, &[u8])] = assets![
     "icons/memory-stick.svg",
     "icons/moon.svg",
     "icons/power.svg",
+    "icons/settings.svg",
     "icons/snowflake.svg",
     "icons/volume-2.svg",
     "icons/volume-x.svg",

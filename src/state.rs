@@ -3,16 +3,22 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, mpsc::Sender},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
 };
 
 use gpui::RenderImage;
 
 use crate::{
+    config::{Change, Config},
     glaze::{client::Request, model},
     platform::{
         audio::{Audio, Volume},
         icons::Icons,
+        tray,
     },
     zoom::Enlarged,
 };
@@ -23,6 +29,7 @@ pub enum Update {
     Clock(String),
     Volume(Option<Volume>),
     Icons(Icons),
+    Tray(tray::Command),
     Exit,
 }
 
@@ -152,6 +159,9 @@ pub struct AppState {
     icon_requests: Sender<Vec<i64>>,
     requested_icons: Vec<i64>,
     pub audio: Option<Audio>,
+    pub config: Config,
+    /// 查詢執行緒讀取的 `restore_workspaces`。
+    pub restore_workspaces: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -171,7 +181,16 @@ impl AppState {
             icon_requests,
             requested_icons: Vec::new(),
             audio,
+            config: Config::default(),
+            restore_workspaces: Arc::default(),
         }
+    }
+
+    /// 執行中套用設定視窗的修改。
+    pub fn change(&mut self, change: Change) {
+        change.apply(&mut self.config);
+        self.restore_workspaces
+            .store(self.config.restore_workspaces, Ordering::Relaxed);
     }
 
     /// 套用更新。回傳不再使用、需要從 GPUI 釋放的圖示。
@@ -192,7 +211,7 @@ impl AppState {
                     .collect();
             }
             // 由呼叫端處理。
-            Update::Exit => {}
+            Update::Tray(_) | Update::Exit => {}
         }
         Vec::new()
     }
@@ -281,9 +300,9 @@ impl AppState {
                 .collect(),
             dock,
             title: focused.and_then(|window| window.title.clone()),
-            cpu: self.cpu,
-            memory: self.memory,
-            volume: self.volume,
+            cpu: self.cpu.filter(|_| self.config.show_cpu),
+            memory: self.memory.filter(|_| self.config.show_memory),
+            volume: self.volume.filter(|_| self.config.show_volume),
             clock: self.clock.clone(),
         }
     }
