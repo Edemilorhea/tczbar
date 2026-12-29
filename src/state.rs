@@ -25,11 +25,16 @@ use crate::{
 
 pub enum Update {
     Snapshot(Box<Snapshot>),
-    Usage { cpu: Option<u8>, memory: Option<u8> },
+    Usage {
+        cpu: Option<u8>,
+        memory: Option<u8>,
+    },
     Clock(String),
     Volume(Option<Volume>),
     Icons(Icons),
     Tray(tray::Command),
+    /// `tczbar switcher` 要求開啟視窗選擇器。
+    Switcher,
     Exit,
 }
 
@@ -114,6 +119,9 @@ pub struct View {
     pub workspaces: Vec<WorkspaceButton>,
     pub dock: Vec<DockItem>,
     pub title: Option<String>,
+    /// 本螢幕上的聚焦視窗，供標題區的控制按鈕使用。
+    pub title_window: Option<TitleWindow>,
+    pub launcher: String,
     pub cpu: Option<u8>,
     pub memory: Option<u8>,
     pub volume: Option<Volume>,
@@ -129,6 +137,12 @@ pub struct WorkspaceButton {
 }
 
 #[derive(PartialEq)]
+pub struct TitleWindow {
+    pub id: String,
+    pub process: String,
+}
+
+#[derive(PartialEq)]
 pub struct DockItem {
     pub id: String,
     /// 沒有圖示時顯示。
@@ -136,6 +150,30 @@ pub struct DockItem {
     pub icon: Option<Arc<RenderImage>>,
     pub focused: bool,
     pub minimized: bool,
+    pub tooltip: String,
+}
+
+/// tczbar 自己的視窗不列出。
+fn is_own(window: &model::Window) -> bool {
+    window
+        .process_name
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case("tczbar"))
+}
+
+/// 工作區標籤後面的名稱：標題最後一段；Spotify 或沒有標題時用程式名稱。
+fn workspace_suffix(window: &model::Window) -> String {
+    let process = window.process_name.as_deref().unwrap_or_default();
+    let segment = window
+        .title
+        .as_deref()
+        .and_then(|title| title.split(['-', '—']).next_back())
+        .map_or("", str::trim);
+    if process.starts_with("Spotify") || segment.is_empty() {
+        process.to_owned()
+    } else {
+        segment.to_owned()
+    }
 }
 
 fn state_label(window: &model::Window) -> Option<String> {
@@ -211,7 +249,7 @@ impl AppState {
                     .collect();
             }
             // 由呼叫端處理。
-            Update::Tray(_) | Update::Exit => {}
+            Update::Tray(_) | Update::Switcher | Update::Exit => {}
         }
         Vec::new()
     }
@@ -252,12 +290,7 @@ impl AppState {
             .iter()
             .filter(|workspace| workspace.is_displayed)
             .flat_map(|workspace| &workspace.windows)
-            .filter(|window| {
-                !window
-                    .process_name
-                    .as_deref()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("tczbar"))
-            })
+            .filter(|window| !is_own(window))
             .map(|window| DockItem {
                 id: window.id.clone(),
                 letter: window
@@ -272,6 +305,15 @@ impl AppState {
                     .and_then(|handle| self.icons.get(&handle).cloned()),
                 focused: focused.is_some_and(|focused| focused.id == window.id),
                 minimized: window.is_minimized(),
+                tooltip: format!(
+                    "{}: {} · {}",
+                    window.process_name.as_deref().unwrap_or("?"),
+                    window.title.as_deref().unwrap_or_default(),
+                    focused
+                        .filter(|focused| focused.id == window.id)
+                        .map_or_else(|| state_label(window), state_label)
+                        .unwrap_or_default(),
+                ),
             })
             .collect();
         // 最小化的排在後面；穩定排序保留各組內 GlazeWM 的順序。
@@ -290,21 +332,78 @@ impl AppState {
                 .iter()
                 .map(|workspace| WorkspaceButton {
                     name: workspace.name.clone(),
-                    label: workspace
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| workspace.name.clone()),
+                    label: self.workspace_label(workspace),
                     has_focus: workspace.has_focus,
                     is_displayed: workspace.is_displayed,
                 })
                 .collect(),
             dock,
             title: focused.and_then(|window| window.title.clone()),
+            title_window: focused
+                .filter(|window| !is_own(window))
+                .map(|window| TitleWindow {
+                    id: window.id.clone(),
+                    process: window.process_name.clone().unwrap_or_default(),
+                }),
+            launcher: self.config.launcher.clone(),
             cpu: self.cpu.filter(|_| self.config.show_cpu),
             memory: self.memory.filter(|_| self.config.show_memory),
             volume: self.volume.filter(|_| self.config.show_volume),
             clock: self.clock.clone(),
         }
+    }
+
+    fn workspace_label(&self, workspace: &Workspace) -> String {
+        let label = workspace
+            .display_name
+            .clone()
+            .unwrap_or_else(|| workspace.name.clone());
+        let first = workspace.windows.iter().find(|window| !is_own(window));
+        match first.filter(|_| self.config.dynamic_workspace_names) {
+            Some(window) => format!("{label} {}", workspace_suffix(window)),
+            None => label,
+        }
+    }
+
+    /// 聚焦工作區所在的螢幕。
+    pub fn focused_device(&self) -> Option<String> {
+        self.snapshot
+            .monitors
+            .iter()
+            .find(|monitor| monitor.workspaces.iter().any(|w| w.has_focus))
+            .map(|monitor| monitor.device_name.clone())
+    }
+
+    /// 螢幕目前顯示的工作區標籤與視窗；最小化的在前，其餘保留 GlazeWM 順序。
+    pub fn switcher_windows(&self, device_name: &str) -> (String, Vec<&model::Window>) {
+        let workspace = self
+            .snapshot
+            .monitors
+            .iter()
+            .filter(|monitor| monitor.device_name == device_name)
+            .flat_map(|monitor| &monitor.workspaces)
+            .find(|workspace| workspace.is_displayed);
+        let Some(workspace) = workspace else {
+            return Default::default();
+        };
+        let mut windows: Vec<_> = workspace.windows.iter().filter(|w| !is_own(w)).collect();
+        windows.sort_by_key(|window| !window.is_minimized());
+        let label = workspace.display_name.as_ref().unwrap_or(&workspace.name);
+        (label.clone(), windows)
+    }
+
+    pub fn focused_id(&self) -> Option<&str> {
+        self.snapshot
+            .focused
+            .as_ref()
+            .map(|window| window.id.as_str())
+    }
+
+    /// 匯入或重設後套用整份設定。
+    pub fn replace_config(&mut self, config: Config) {
+        self.config = config;
+        self.restore_workspaces
+            .store(self.config.restore_workspaces, Ordering::Relaxed);
     }
 
     pub fn activate(&self, id: String) {

@@ -42,7 +42,13 @@ tczbar 是 GlazeWM 專用的頂端狀態列，用 Rust 和 GPUI 開發，用來�
 - 電源選單：1 分鐘後關機、睡眠、休眠。
 - 開發模式與原生模式切換。
 
-**第二版：** 視窗選擇器、快速鍵說明。
+**之後加入：**
+
+- 視窗選擇器：按鈕或 `tczbar switcher` 開啟，640×440，置中；列出該螢幕目前工作區的視窗。
+- 快速鍵說明：讀取目前的 GlazeWM 設定檔，可搜尋，680×620。
+- 滑鼠提示：另開不取得焦點、滑鼠穿透的小視窗（GPUI 內建提示限制在 36px 的狀態列內）。
+- 標題區視窗控制：複製程式名稱、切換浮動、切換全螢幕。
+- 動態工作區名稱、搜尋（啟動器）按鈕、設定匯出／匯入／重設。
 
 **0.1.3 加入：** tczbar 自己的系統匣圖示與設定視窗（見 8.1）。
 
@@ -328,9 +334,11 @@ unsafe fn place_bar(hwnd: HWND, monitor: HMONITOR) -> windows::core::Result<()> 
 | `tczbar toggle` | 切換開發模式與原生模式 |
 | `tczbar zoom` | 放大聚焦視窗，再執行一次就回到平鋪 |
 | `tczbar fullscreen` | 讓聚焦視窗蓋住整個螢幕與狀態列，再執行一次就回到平鋪 |
+| `tczbar switcher` | 觸發具名事件 `Local\tczbar-switcher`，由執行中的 tczbar 開啟視窗選擇器。沒有執行中的 tczbar 時直接成功結束 |
 | `tczbar --version` | 顯示版本 |
 
 - 用具名 mutex `Local\tczbar` 確保只有一個執行個體，用具名事件傳送結束要求。
+- `switcher` 在觸發事件前呼叫 `AllowSetForegroundWindow`，讓選擇器取得鍵盤焦點。事件為自動重設。沒有更新到含此指令版本的電腦，不會開啟選擇器。
 - 程式使用 `windows` 子系統，避免出現主控台視窗。執行 `--version` 時，先附加到父行程的主控台。
 
 ### 6.2 行為
@@ -433,6 +441,8 @@ fullscreen = "glazewm"
 show_cpu = true
 show_memory = true
 show_volume = true
+dynamic_workspace_names = false
+launcher = ""
 ```
 
 - 設定檔有錯誤時，使用預設值並寫入記錄檔，不可導致無法啟動。
@@ -445,7 +455,9 @@ show_volume = true
 
 - 系統匣圖示的右鍵選單有「設定」「重新啟動 tczbar」「結束 tczbar」。工作列重新啟動後，要重新加入圖示。
 - 狀態列右側的齒輪按鈕開啟同一個設定視窗。同時只有一個設定視窗。
-- 可切換 `zoom`、`fullscreen`、`restore_workspaces`、`dock_expanded`、`show_cpu`、`show_memory`、`show_volume`。
+- 可切換 `zoom`、`fullscreen`、`restore_workspaces`、`dock_expanded`、`show_cpu`、`show_memory`、`show_volume`、`dynamic_workspace_names`。`launcher` 只能編輯檔案。
+- 匯出設定檔原文（沒有檔案時寫出預設值）；匯入前用同一套解析驗證；重設要二次確認。
+- 匯入與重設前備份為 `config.toml.bak`（不覆蓋舊備份，依序加數字），備份失敗就中止；以暫存檔改名寫入。`height`、`margin_top`、`dock_expanded` 重新啟動後生效。
 - 修改後立即存檔並生效。`dock_expanded` 只在下次啟動時生效。
 - 存檔時保留其他設定與註解。設定檔無法解析時不覆寫，並在視窗顯示錯誤。
 - 不提供按鍵組合與狀態列高度，因為兩者都要和 GlazeWM 設定一起修改。
@@ -634,9 +646,9 @@ GlazeWM 設定由 chezmoi 管理，兩台電腦共用。**兩台都裝好 tczbar
 | `alt+z` | 改為執行 `tczbar zoom` |
 | `alt+f` | 改為執行 `tczbar fullscreen` |
 | `alt+shift+w` | 移除，或改為重新啟動 tczbar |
-| `alt+shift+g` | 第二版完成前先移除 |
+| `alt+shift+g` | 改為執行 `shell-exec --hide-window tczbar switcher` |
 
-**必須移除 `alt+shift+g`：** 它會進入 `window-switcher` 按鍵模式，由 Zebar 開啟選擇器。沒有 Zebar 時，畫面不會出現選擇器，其他快速鍵卻會停用，直到按下 `Esc`。
+**`alt+shift+g` 不可保留原本的做法：** 它會進入 `window-switcher` 按鍵模式，由 Zebar 開啟選擇器。沒有 Zebar 時，畫面不會出現選擇器，其他快速鍵卻會停用，直到按下 `Esc`。改用 `tczbar switcher`，不使用按鍵模式。沒有更新到含此指令版本的電腦，不會開啟選擇器。
 
 切換步驟：
 

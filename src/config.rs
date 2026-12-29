@@ -1,12 +1,12 @@
 //! `%USERPROFILE%/.config/tczbar/config.toml`（IMPLEMENTATION.md 第 8 節）。
 
 use std::{
-    io::ErrorKind,
+    io::{ErrorKind, Write as _},
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Value};
 
 use crate::platform::window::Layout;
@@ -15,7 +15,7 @@ const HEIGHT: RangeInclusive<i32> = 24..=200;
 const MARGIN_TOP: RangeInclusive<i32> = 0..=100;
 
 /// `tczbar zoom` 與 `tczbar fullscreen` 由誰執行。
-#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// GlazeWM 的 `toggle-fullscreen`。
@@ -24,7 +24,7 @@ pub enum Mode {
     Tczbar,
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config {
     pub height: i32,
@@ -36,6 +36,9 @@ pub struct Config {
     pub show_memory: bool,
     pub show_volume: bool,
     pub restore_workspaces: bool,
+    pub dynamic_workspace_names: bool,
+    /// 搜尋按鈕開啟的啟動器；空字串代表不顯示按鈕。
+    pub launcher: String,
 }
 
 impl Default for Config {
@@ -50,6 +53,8 @@ impl Default for Config {
             show_memory: true,
             show_volume: true,
             restore_workspaces: false,
+            dynamic_workspace_names: false,
+            launcher: String::new(),
         }
     }
 }
@@ -73,6 +78,7 @@ pub enum Change {
     ShowCpu(bool),
     ShowMemory(bool),
     ShowVolume(bool),
+    DynamicWorkspaceNames(bool),
 }
 
 impl Change {
@@ -85,6 +91,7 @@ impl Change {
             Change::ShowCpu(on) => config.show_cpu = on,
             Change::ShowMemory(on) => config.show_memory = on,
             Change::ShowVolume(on) => config.show_volume = on,
+            Change::DynamicWorkspaceNames(on) => config.dynamic_workspace_names = on,
         }
     }
 
@@ -101,6 +108,7 @@ impl Change {
             Change::ShowCpu(on) => ("show_cpu", on.into()),
             Change::ShowMemory(on) => ("show_memory", on.into()),
             Change::ShowVolume(on) => ("show_volume", on.into()),
+            Change::DynamicWorkspaceNames(on) => ("dynamic_workspace_names", on.into()),
         }
     }
 }
@@ -169,15 +177,78 @@ fn save_to(path: &Path, change: Change) -> Result<(), String> {
         }
     }
 
+    write_atomic(path, &document.to_string())
+}
+
+/// 先寫暫存檔再改名，不會留下寫到一半的檔案。
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let write = || -> std::io::Result<()> {
         if let Some(directory) = path.parent() {
             std::fs::create_dir_all(directory)?;
         }
-        let temporary = path.with_extension("toml.tmp");
-        std::fs::write(&temporary, document.to_string())?;
+        // 附加在原檔名後，匯出到任意檔名時不會撞到別的副檔名。
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(".tmp");
+        std::fs::write(&temporary, text)?;
         std::fs::rename(&temporary, path)
     };
     write().map_err(|error| error.to_string())
+}
+
+fn default_text() -> Result<String, String> {
+    toml::to_string(&Config::default()).map_err(|error| error.to_string())
+}
+
+/// 把目前設定檔的原文寫到 `target`；沒有設定檔時寫出預設值。
+pub fn export(target: &Path) -> Result<(), String> {
+    let source = path().ok_or("找不到 USERPROFILE")?;
+    let text = match std::fs::read_to_string(source) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => default_text()?,
+        Err(error) => return Err(error.to_string()),
+    };
+    write_atomic(target, &text)
+}
+
+/// 驗證通過才備份並取代設定檔。
+pub fn import(source: &Path) -> Result<Config, String> {
+    let text = std::fs::read_to_string(source).map_err(|error| error.to_string())?;
+    replace(&text)
+}
+
+/// 備份後寫回預設值。
+pub fn reset() -> Result<Config, String> {
+    replace(&default_text()?)
+}
+
+fn replace(text: &str) -> Result<Config, String> {
+    let config = parse(text)?;
+    let path = path().ok_or("找不到 USERPROFILE")?;
+    back_up(&path).map_err(|error| format!("無法備份：{error}"))?;
+    write_atomic(&path, text)?;
+    Ok(config)
+}
+
+/// 複製到 `config.toml.bak`、`config.toml.bak1`……中第一個不存在的檔名。
+fn back_up(path: &Path) -> std::io::Result<()> {
+    let content = match std::fs::read(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut number = 0u32;
+    loop {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".bak");
+        if number > 0 {
+            name.push(number.to_string());
+        }
+        match std::fs::File::create_new(name) {
+            Ok(mut file) => return file.write_all(&content).and_then(|()| file.sync_all()),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(test)]

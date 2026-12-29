@@ -8,6 +8,7 @@ pub mod maximized;
 pub mod monitors;
 pub mod power;
 pub mod process;
+pub mod shell;
 pub mod stats;
 pub mod tray;
 pub mod window;

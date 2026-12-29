@@ -1,8 +1,11 @@
 //! 設定視窗。同時只有一個；關閉它不會結束程式。
 
+use std::path::PathBuf;
+
 use gpui::{
-    App, AppContext as _, Bounds, Context, DisplayId, Entity, Global, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
+    App, AppContext as _, Bounds, Context, DisplayId, Entity, Global, PathPromptOptions,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb,
+    size,
 };
 
 use super::theme;
@@ -37,7 +40,7 @@ pub fn open(display: Option<DisplayId>, state: Entity<AppState>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             display,
-            size(px(440.), px(380.)),
+            size(px(440.), px(560.)),
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
@@ -72,23 +75,124 @@ struct SettingsView {
     /// 檔案中的值。
     config: Config,
     error: Option<String>,
+    /// 匯出、匯入、重設的結果與是否成功。
+    status: Option<(String, bool)>,
+    /// 重設要再按一次確認。
+    confirm_reset: bool,
 }
 
 impl SettingsView {
     fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let (config, error) = match config::read() {
             Ok(config) => (config, None),
-            Err(error) => (state.read(cx).config, Some(error)),
+            Err(error) => (state.read(cx).config.clone(), Some(error)),
         };
         Self {
             state,
             config,
             error,
+            status: None,
+            confirm_reset: false,
         }
     }
 
+    fn export(&mut self, cx: &mut Context<Self>) {
+        let home = std::env::var_os("USERPROFILE").map_or_else(PathBuf::new, PathBuf::from);
+        let chosen = cx.prompt_for_new_path(&home, Some("tczbar-config.toml"));
+        cx.spawn(async move |view, cx| {
+            let result = match chosen.await {
+                Ok(Ok(Some(path))) => config::export(&path),
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => Err(format!("{error:#}")),
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.status = Some(match result {
+                    Ok(()) => ("已匯出".to_owned(), true),
+                    Err(error) => (format!("匯出失敗：{error}"), false),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("匯入".into()),
+        });
+        cx.spawn(async move |view, cx| {
+            let result = match chosen.await {
+                Ok(Ok(Some(paths))) => match paths.first() {
+                    Some(path) => config::import(path),
+                    None => return,
+                },
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => Err(format!("{error:#}")),
+            };
+            let _ = view.update(cx, |view, cx| view.replaced("匯入", result, cx));
+        })
+        .detach();
+    }
+
+    /// 匯入或重設之後套用到執行中的狀態列。
+    fn replaced(&mut self, action: &str, result: Result<Config, String>, cx: &mut Context<Self>) {
+        self.status = Some(match result {
+            Ok(config) => {
+                self.config = config.clone();
+                self.error = None;
+                self.state.update(cx, |app, cx| {
+                    app.replace_config(config);
+                    cx.notify();
+                });
+                let note = "height、margin_top、dock_expanded 重新啟動 tczbar 後生效。";
+                (format!("已{action}。{note}"), true)
+            }
+            Err(error) => {
+                tracing::warn!("無法{action}設定");
+                (format!("{action}失敗：{error}"), false)
+            }
+        });
+        cx.notify();
+    }
+
+    fn button(
+        &self,
+        label: &'static str,
+        action: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER))
+            .id(label)
+            .child(label)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.confirm_reset = false;
+                action(view, cx);
+                cx.notify();
+            }))
+    }
+
+    fn file_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let row = div().flex().items_center().gap_1();
+        if self.confirm_reset {
+            return row
+                .child("確定重設為預設值？")
+                .child(self.button(
+                    "確定重設",
+                    |view, cx| view.replaced("重設", config::reset(), cx),
+                    cx,
+                ))
+                .child(self.button("取消", |_, _| {}, cx));
+        }
+        row.child(self.button("匯出設定", Self::export, cx))
+            .child(self.button("匯入設定", Self::import, cx))
+            .child(self.button("重設", |view, _| view.confirm_reset = true, cx))
+    }
+
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
-        let mut changed = self.config;
+        let mut changed = self.config.clone();
         change.apply(&mut changed);
         // 點選目前的值不寫檔。
         if changed == self.config {
@@ -119,7 +223,7 @@ impl SettingsView {
     ) -> impl IntoElement + use<> {
         let buttons = choices.map(|(text, change)| {
             // 套用後沒有改變，代表就是目前的值。
-            let mut changed = self.config;
+            let mut changed = self.config.clone();
             change.apply(&mut changed);
             let (background, border) = if changed == self.config {
                 (theme::PRIMARY, theme::PRIMARY_BORDER)
@@ -181,6 +285,19 @@ impl Render for SettingsView {
             .child(self.toggle("顯示 CPU", Change::ShowCpu, cx))
             .child(self.toggle("顯示記憶體", Change::ShowMemory, cx))
             .child(self.toggle("顯示音量", Change::ShowVolume, cx))
+            .child(self.toggle("工作區顯示視窗名稱", Change::DynamicWorkspaceNames, cx))
+            .child(self.file_actions(cx))
+            .children(self.status.clone().map(|(message, success)| {
+                let color = if success {
+                    theme::SUCCESS
+                } else {
+                    theme::DANGER
+                };
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(color))
+                    .child(message)
+            }))
             .children(self.error.clone().map(|error| {
                 div()
                     .text_size(px(11.))

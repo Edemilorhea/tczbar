@@ -1,6 +1,10 @@
 pub mod bar;
 mod dock;
+mod popup;
 mod right;
 pub mod settings;
+mod shortcuts;
+pub mod switcher;
 pub mod theme;
+mod tooltip;
 mod workspaces;

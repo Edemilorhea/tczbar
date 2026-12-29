@@ -22,7 +22,8 @@ use crate::{
     zoom::{self, Enlarged},
 };
 
-const USAGE: &str = "用法：tczbar [start | quit | toggle | zoom | fullscreen | --version]";
+const USAGE: &str =
+    "用法：tczbar [start | quit | toggle | zoom | fullscreen | switcher | --version]";
 const GLAZEWM: &str = "glazewm.exe";
 
 #[derive(Debug, PartialEq)]
@@ -32,6 +33,7 @@ enum Action {
     Toggle,
     Zoom,
     Fullscreen,
+    Switcher,
     Version,
 }
 
@@ -44,6 +46,7 @@ fn parse(arguments: &[String]) -> Option<Action> {
             "toggle" => Some(Action::Toggle),
             "zoom" => Some(Action::Zoom),
             "fullscreen" => Some(Action::Fullscreen),
+            "switcher" => Some(Action::Switcher),
             "--version" => Some(Action::Version),
             _ => None,
         },
@@ -72,6 +75,8 @@ pub fn run() -> ExitCode {
         Action::Toggle => toggle(),
         Action::Zoom => enlarge(Enlarged::Zoomed),
         Action::Fullscreen => enlarge(Enlarged::Fullscreen),
+        Action::Switcher => instance::signal_switcher(|| process::allow_foreground("tczbar.exe"))
+            .context("無法傳送開啟選擇器的要求"),
         Action::Version => Ok(()),
     };
     match result {

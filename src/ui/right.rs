@@ -1,9 +1,12 @@
 //! 右側：CPU、記憶體、音量、時間與電源選單。
 
-use gpui::{Context, ScrollEvent, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, ScrollEvent, Stateful, div, prelude::*, px, rgb, rgba};
 
-use super::{bar::Bar, settings, theme};
-use crate::platform::power::{self, Action};
+use super::{bar::Bar, settings, shortcuts, switcher, theme, tooltip};
+use crate::platform::{
+    power::{self, Action},
+    shell,
+};
 
 /// 百分比文字。
 fn stat(name: &'static str, percent: u8) -> gpui::Div {
@@ -15,16 +18,24 @@ fn stat(name: &'static str, percent: u8) -> gpui::Div {
         .child(format!("{percent}%"))
 }
 
+/// 右側只有圖示的按鈕。
+fn icon_button(id: &'static str, icon: &'static str, color: u32) -> Stateful<Div> {
+    theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER))
+        .id(id)
+        .child(theme::icon(icon, color))
+}
+
 impl Bar {
     pub(super) fn right(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = &self.view;
+        let owner = cx.entity_id();
         let volume = view.volume.map(|volume| {
             let name = if volume.muted {
                 "icons/volume-x.svg"
             } else {
                 "icons/volume-2.svg"
             };
-            stat(name, volume.percent)
+            let volume = stat(name, volume.percent)
                 .id("volume")
                 .h(px(28.))
                 .on_click(cx.listener(|bar, _, _, cx| {
@@ -39,7 +50,8 @@ impl Bar {
                     {
                         audio.step(delta > px(0.));
                     }
-                }))
+                }));
+            tooltip::tip(volume, owner, "volume", "音量：點擊靜音，滾輪調整")
         });
 
         div()
@@ -54,24 +66,53 @@ impl Bar {
             .children(volume)
             .child(div().child(view.clock.clone()))
             .when(self.menu_open, |row| row.child(self.power_menu(cx)))
-            .child(
-                theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER))
-                    .id("settings")
-                    .child(theme::icon("icons/settings.svg", theme::ICON))
-                    .on_click(cx.listener(|bar, _, window, cx| {
+            .children((!view.launcher.is_empty()).then(|| {
+                let launcher = view.launcher.clone();
+                let button = icon_button("search", "icons/search.svg", theme::ICON)
+                    .on_click(move |_, _, _| shell::open(launcher.clone()));
+                tooltip::tip(button, owner, "search", "搜尋")
+            }))
+            .child(tooltip::tip(
+                icon_button("switcher", "icons/list.svg", theme::ICON).on_click(cx.listener(
+                    |bar, _, _, cx| {
+                        let device = bar.device_name.to_string();
+                        switcher::open(Some(device), bar.state.clone(), cx);
+                    },
+                )),
+                owner,
+                "switcher",
+                "視窗選擇器",
+            ))
+            .child(tooltip::tip(
+                icon_button("shortcuts", "icons/keyboard.svg", theme::ICON).on_click(
+                    cx.listener(|bar, _, window, cx| shortcuts::open(&bar.device_name, window, cx)),
+                ),
+                owner,
+                "shortcuts",
+                "快速鍵說明",
+            ))
+            .child(tooltip::tip(
+                icon_button("settings", "icons/settings.svg", theme::ICON).on_click(cx.listener(
+                    |bar, _, window, cx| {
                         let display = window.display(cx).map(|display| display.id());
                         settings::open(display, bar.state.clone(), cx);
-                    })),
-            )
-            .child(
-                theme::button(rgb(theme::BUTTON), rgb(theme::BUTTON_BORDER))
-                    .id("power")
-                    .child(theme::icon("icons/power.svg", theme::DANGER))
-                    .on_click(cx.listener(|bar, _, _, cx| {
+                    },
+                )),
+                owner,
+                "settings",
+                "設定",
+            ))
+            .child(tooltip::tip(
+                icon_button("power", "icons/power.svg", theme::DANGER).on_click(cx.listener(
+                    |bar, _, _, cx| {
                         bar.menu_open = !bar.menu_open;
                         cx.notify();
-                    })),
-            )
+                    },
+                )),
+                owner,
+                "power",
+                "電源",
+            ))
     }
 
     fn power_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

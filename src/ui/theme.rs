@@ -19,6 +19,7 @@ pub const TEXT: u32 = 0xedeef0;
 pub const TEXT_SECONDARY: u32 = 0xcaced4;
 pub const ICON: u32 = 0xa9aeb8;
 pub const DANGER: u32 = 0xbf616a;
+pub const SUCCESS: u32 = 0xa3be8c;
 
 macro_rules! assets {
     ($($path:literal),* $(,)?) => {
@@ -27,13 +28,22 @@ macro_rules! assets {
 }
 
 const ICONS: &[(&str, &[u8])] = assets![
+    "icons/check.svg",
     "icons/chevron-down.svg",
     "icons/chevron-left.svg",
     "icons/chevron-right.svg",
+    "icons/copy.svg",
+    "icons/corner-down-left.svg",
     "icons/cpu.svg",
+    "icons/keyboard.svg",
+    "icons/list.svg",
+    "icons/maximize.svg",
     "icons/memory-stick.svg",
+    "icons/minus.svg",
     "icons/moon.svg",
+    "icons/picture-in-picture-2.svg",
     "icons/power.svg",
+    "icons/search.svg",
     "icons/settings.svg",
     "icons/snowflake.svg",
     "icons/volume-2.svg",

@@ -4,6 +4,7 @@ mod bars;
 mod cli;
 mod config;
 mod glaze;
+mod keymap;
 mod log;
 mod platform;
 mod state;
@@ -30,7 +31,7 @@ use config::Config;
 use glaze::client::Request;
 use platform::{
     audio, cloak, icons,
-    instance::{self, Lock, QuitEvent},
+    instance::{self, Lock, QuitEvent, SwitcherEvent},
     maximized::Watcher,
     stats, tray, window,
 };
@@ -47,6 +48,9 @@ fn run_bar() -> anyhow::Result<()> {
         return Ok(());
     };
     let quit = QuitEvent::create().context("無法建立結束事件")?;
+    let switcher = SwitcherEvent::create()
+        .inspect_err(|error| tracing::error!("無法建立視窗選擇器事件：{error}"))
+        .ok();
     let config = config::load();
 
     let (updates, received) = async_channel::unbounded();
@@ -56,6 +60,14 @@ fn run_bar() -> anyhow::Result<()> {
         quit.wait();
         let _ = sender.try_send(Update::Exit);
     });
+    if let Some(switcher) = switcher {
+        let sender = updates.clone();
+        thread::spawn(
+            move || {
+                while switcher.wait() && sender.try_send(Update::Switcher).is_ok() {}
+            },
+        );
+    }
     let sender = updates.clone();
     let tray = tray::start(move |command| {
         let _ = sender.try_send(Update::Tray(command));
@@ -137,7 +149,7 @@ fn start(
 
     let state = cx.new(|_| {
         let mut state = AppState::new(requests, icon_requests, Some(audio));
-        state.config = config;
+        state.config = config.clone();
         state.restore_workspaces = restore_workspaces;
         state
     });
@@ -167,6 +179,7 @@ fn start(
                     Update::Tray(tray::Command::Settings) => {
                         return ui::settings::open(None, app_state.clone(), cx);
                     }
+                    Update::Switcher => return ui::switcher::open(None, app_state.clone(), cx),
                     _ => {}
                 }
                 // 各狀態列自行比對內容，沒有改變就不重繪。

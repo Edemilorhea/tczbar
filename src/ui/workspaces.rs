@@ -2,7 +2,7 @@
 
 use gpui::{Context, FontWeight, div, prelude::*, px, rgb, rgba};
 
-use super::{bar::Bar, theme};
+use super::{bar::Bar, theme, tooltip};
 
 impl Bar {
     fn command_on_click(
@@ -63,7 +63,10 @@ impl Bar {
                                         !workspace.has_focus && !workspace.is_displayed,
                                         |shape| shape.text_color(rgb(theme::TEXT_SECONDARY)),
                                     )
-                                    .child(workspace.label.clone()),
+                                    .max_w(px(160.))
+                                    .child(
+                                        div().min_w_0().truncate().child(workspace.label.clone()),
+                                    ),
                             )
                     }),
             )
@@ -100,10 +103,11 @@ impl Bar {
             } else {
                 "icons/chevron-right.svg"
             };
-            button()
+            let direction = button()
                 .id("direction")
                 .child(theme::icon(name, theme::ICON))
-                .on_click(self.command_on_click("command toggle-tiling-direction".to_owned()))
+                .on_click(self.command_on_click("command toggle-tiling-direction".to_owned()));
+            tooltip::tip(direction, cx.entity_id(), "direction", "切換平鋪方向")
         }))
         .children(view.window_state.clone().map(|state| {
             theme::button(rgb(0x000000), rgb(0x000000))

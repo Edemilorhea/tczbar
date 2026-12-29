@@ -2,7 +2,7 @@
 
 use gpui::{Context, div, img, prelude::*, px, rgb, rgba};
 
-use super::{bar::Bar, theme};
+use super::{bar::Bar, theme, tooltip};
 use crate::state::DockItem;
 
 const ITEM: f32 = 28.;
@@ -36,6 +36,8 @@ impl Bar {
                 cx.notify();
             }));
 
+        let toggle = tooltip::tip(toggle, cx.entity_id(), "dock-toggle", "展開／收合視窗圖示");
+
         // 兩組都有視窗時，在第一個最小化視窗前放分隔線。
         let split = self
             .view
@@ -64,7 +66,7 @@ impl Bar {
                             .bg(rgb(theme::BUTTON_BORDER))
                             .into_any_element()
                     });
-                    let item = self.dock_item(index, item).into_any_element();
+                    let item = self.dock_item(index, item, cx).into_any_element();
                     divider.into_iter().chain([item])
                 }))
         });
@@ -77,7 +79,12 @@ impl Bar {
             .children(rail)
     }
 
-    fn dock_item(&self, index: usize, item: &DockItem) -> impl IntoElement + use<> {
+    fn dock_item(
+        &self,
+        index: usize,
+        item: &DockItem,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let border = if item.focused {
             rgb(theme::PRIMARY)
         } else {
@@ -93,7 +100,7 @@ impl Bar {
         let state = self.state.clone();
         let id = item.id.clone();
 
-        theme::button(rgb(theme::BUTTON), border)
+        let button = theme::button(rgb(theme::BUTTON), border)
             .id(("window", index))
             .relative()
             .w(px(ITEM))
@@ -111,7 +118,9 @@ impl Bar {
                         .bg(rgb(theme::PRIMARY)),
                 )
             })
-            .on_click(move |_, _, cx| state.read(cx).activate(id.clone()))
+            .on_click(move |_, _, cx| state.read(cx).activate(id.clone()));
+        let key = format!("window-{}", item.id);
+        tooltip::tip(button, cx.entity_id(), key, item.tooltip.clone())
     }
 }
 

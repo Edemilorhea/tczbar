@@ -1,8 +1,8 @@
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         System::Threading::GetCurrentThreadId,
-        UI::{Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::BOOL,
 };
@@ -51,6 +51,73 @@ pub fn show_bar(hwnd: isize, monitor: &Monitor, layout: Layout) -> windows::core
     }
 }
 
+/// 把 GPUI 建立的隱藏彈出視窗放到實體像素範圍後置頂顯示，不取得焦點。
+/// `passive` 的視窗永遠不取得焦點，滑鼠點擊直接穿透。呼叫條件同 `show_bar`。
+pub fn show_popup(hwnd: isize, target: RECT, passive: bool) -> windows::core::Result<()> {
+    let hwnd = HWND(hwnd as *mut _);
+    let extra = if passive {
+        WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0
+    } else {
+        0
+    };
+    // SAFETY: hwnd 來自剛建立、仍存在的 GPUI 視窗。
+    unsafe {
+        if passive {
+            SetWindowSubclass(hwnd, Some(no_activate), SUBCLASS_ID, 0).ok()?;
+        }
+        place(hwnd, target, HWND_TOPMOST, extra)?;
+        // 分層視窗要設定透明度後才看得見。失敗時仍嘗試顯示，不讓提示整個失效。
+        if passive && let Err(error) = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)
+        {
+            tracing::warn!("無法設定提示視窗透明度：{error}");
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    Ok(())
+}
+
+/// 讓視窗取得鍵盤焦點。呼叫條件同 `show_bar`。
+pub fn focus(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: 無效的 handle 只會失敗；輸入陣列在呼叫期間有效。
+    unsafe {
+        if SetForegroundWindow(hwnd).as_bool() {
+            return;
+        }
+        // 背景行程要先有輸入事件才能搶前景，送一次 Alt（GPUI 啟用視窗也這樣做）。
+        let alt = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_MENU,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        let inputs = [alt(KEYBD_EVENT_FLAGS(0)), alt(KEYEVENTF_KEYUP)];
+        SendInput(&inputs, size_of::<INPUT>() as i32);
+        if !SetForegroundWindow(hwnd).as_bool() {
+            tracing::warn!("無法取得鍵盤焦點");
+        }
+    }
+}
+
+/// 視窗目前的範圍；視窗已不存在時是 `None`。
+pub fn rect_of(hwnd: isize) -> Option<RECT> {
+    let mut rect = RECT::default();
+    // SAFETY: 無效的 handle 只會回傳錯誤。
+    unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut rect) }.ok()?;
+    Some(rect)
+}
+
+pub fn cursor() -> Option<POINT> {
+    let mut point = POINT::default();
+    // SAFETY: 指標在呼叫期間有效。
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some(point)
+}
+
 /// 螢幕或 DPI 改變後，視窗不在目標範圍時重新放置。呼叫條件同 `show_bar`。
 pub fn keep_placed(hwnd: isize, monitor: &Monitor, layout: Layout) -> windows::core::Result<()> {
     let hwnd = HWND(hwnd as *mut _);
@@ -82,7 +149,7 @@ unsafe fn place_and_show(
 ) -> windows::core::Result<()> {
     unsafe {
         let target = target_rect(monitor, layout);
-        place_bar(hwnd, target)?;
+        place(hwnd, target, HWND_NOTOPMOST, WS_EX_NOACTIVATE.0)?;
         // 回傳值是「先前是否可見」，不是錯誤。
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let mut actual = RECT::default();
@@ -97,15 +164,15 @@ unsafe fn place_and_show(
     Ok(())
 }
 
-/// 移除外框與置頂屬性，並以實體像素放到螢幕上緣。
-unsafe fn place_bar(hwnd: HWND, target: RECT) -> windows::core::Result<()> {
+/// 移除外框，並以實體像素放到指定範圍與層級。
+unsafe fn place(hwnd: HWND, target: RECT, order: HWND, extra: u32) -> windows::core::Result<()> {
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         let style = (style & !(WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0)) | WS_POPUP.0;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
 
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        let ex = (ex & !WS_EX_WINDOWEDGE.0) | WS_EX_NOACTIVATE.0;
+        let ex = (ex & !WS_EX_WINDOWEDGE.0) | extra;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
 
         // 呼叫兩次：第一次可能跨到 DPI 不同的螢幕，GPUI 在巢狀的
@@ -113,7 +180,7 @@ unsafe fn place_bar(hwnd: HWND, target: RECT) -> windows::core::Result<()> {
         for _ in 0..2 {
             SetWindowPos(
                 hwnd,
-                Some(HWND_NOTOPMOST),
+                Some(order),
                 target.left,
                 target.top,
                 target.right - target.left,

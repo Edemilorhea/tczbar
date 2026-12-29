@@ -1,6 +1,6 @@
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::Gdi::*,
         UI::HiDpi::*,
     },
@@ -49,6 +49,12 @@ pub fn query(handle: HMONITOR) -> windows::core::Result<Monitor> {
 pub fn of_window(handle: i64) -> windows::core::Result<Monitor> {
     // SAFETY: 無效的 handle 會取得最接近的螢幕。
     query(unsafe { MonitorFromWindow(HWND(handle as isize as *mut _), MONITOR_DEFAULTTONEAREST) })
+}
+
+/// 座標所在（或最接近）的螢幕。
+pub fn at(point: POINT) -> windows::core::Result<Monitor> {
+    // SAFETY: 任何座標都會得到最接近的螢幕。
+    query(unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) })
 }
 
 pub fn enumerate() -> windows::core::Result<Vec<Monitor>> {

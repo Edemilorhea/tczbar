@@ -12,6 +12,7 @@ gpui_platform = "=0.3.0"
 image = { version = "0.25", default-features = false }
 raw-window-handle = "0.6"
 serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = { version = "3.2.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
 toml_edit = "0.25.22"
@@ -38,6 +39,7 @@ features = [
     "Win32_System_Threading",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
